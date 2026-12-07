@@ -1,0 +1,1 @@
+"""Infrinx command-line interface."""

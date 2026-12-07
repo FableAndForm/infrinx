@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "infrinx"
+version = "0.1.0"
+description = "Cybersecurity scanning platform by Fable & Form"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+infrinx = "infrinx_cli.main:main"
+
+[tool.setuptools]
+packages = ["infrinx_scanner", "infrinx_cli"]
+
+[tool.setuptools.package-dir]
+infrinx_scanner = "packages/scanner/src/infrinx_scanner"
+infrinx_cli = "apps/cli/src/infrinx_cli"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["packages/scanner/src", "apps/cli/src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
