@@ -6,6 +6,9 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
+from infrinx_scanner.baseline import BaselineError, apply_baseline, load_baseline, write_baseline
+from infrinx_scanner.dependencies import DependencyFinding, scan_dependencies
+from infrinx_scanner.osv import OsvError
 from infrinx_scanner.project import scan_project
 
 
@@ -57,27 +60,82 @@ def build_parser() -> argparse.ArgumentParser:
         help="Exclude a directory name (repeatable)",
     )
 
+    scan_parser.add_argument(
+        "--dependency-scan",
+        action="store_true",
+        help="Scan supported dependency lockfiles using OSV.dev",
+    )
+
+    scan_parser.add_argument(
+        "--baseline",
+        type=Path,
+        help="Suppress dependency findings recorded in a baseline file",
+    )
+
+    scan_parser.add_argument(
+        "--generate-baseline",
+        type=Path,
+        metavar="PATH",
+        help="Write current dependency findings to a new baseline file",
+    )
+
+    scan_parser.add_argument(
+        "--force-baseline",
+        action="store_true",
+        help="Allow --generate-baseline to overwrite an existing baseline",
+    )
+
     return parser
+
+
+def _severity(finding: object) -> str:
+    return (getattr(finding, "severity", None) or "unknown").upper()
+
+
+def _sarif_level(finding: object) -> str:
+    severity = _severity(finding).lower()
+    if severity in {"critical", "high"}:
+        return "error"
+    if severity in {"medium", "moderate", "low"}:
+        return "warning"
+    return "note"
 
 
 def format_text(findings: list) -> str:
     """Format findings for terminal output."""
 
     if not findings:
-        return "No potential secrets detected."
+        return "No findings detected."
 
-    lines = [f"Found {len(findings)} potential secret(s):", ""]
+    lines = [f"Found {len(findings)} potential finding(s):", ""]
 
     for finding in findings:
         lines.extend(
             [
-                f"[{finding.severity.upper()}] {finding.rule_id}",
+                f"[{_severity(finding)}] {finding.rule_id}",
                 f"  File: {finding.file_path}",
                 f"  Line: {finding.line_number}",
                 f"  Finding: {finding.message}",
                 "",
             ]
         )
+        if isinstance(finding, DependencyFinding):
+            resolution = (
+                "confirmed"
+                if finding.resolved
+                else "unresolved module reference; not confirmed installed"
+            )
+            version_label = "Installed" if finding.resolved else "Version reference"
+            lines.extend(
+                [
+                    f"  Package: {finding.package_name} ({finding.ecosystem})",
+                    f"  {version_label}: {finding.installed_version}",
+                    f"  Fixed: {', '.join(finding.fixed_versions) or 'Not provided'}",
+                    f"  Resolution: {resolution}",
+                    *([f"  Marker: {finding.marker}"] if finding.marker else []),
+                    "",
+                ]
+            )
 
     return "\n".join(lines)
 
@@ -96,6 +154,25 @@ def format_json(findings: list) -> str:
                 "file_path": finding.file_path,
                 "line_number": finding.line_number,
                 "message": finding.message,
+                **(
+                    {
+                        "finding_type": "dependency",
+                        "vulnerability_id": finding.vulnerability_id,
+                        "aliases": list(finding.aliases),
+                        "package_name": finding.package_name,
+                        "ecosystem": finding.ecosystem,
+                        "installed_version": finding.installed_version,
+                        "affected_versions": list(finding.affected_versions),
+                        "fixed_versions": list(finding.fixed_versions),
+                        "references": list(finding.references),
+                        "fingerprint": finding.fingerprint,
+                        "resolved": finding.resolved,
+                        "severity_scores": list(finding.severity_scores),
+                        "marker": finding.marker,
+                    }
+                    if isinstance(finding, DependencyFinding)
+                    else {"finding_type": "secret"}
+                ),
             }
             for finding in findings
         ],
@@ -116,8 +193,27 @@ def format_sarif(findings: list) -> str:
                 "results": [
                     {
                         "ruleId": finding.rule_id,
-                        "level": "error" if finding.severity in {"high", "critical"} else "warning",
+                        "level": _sarif_level(finding),
                         "message": {"text": finding.message},
+                        **(
+                            {
+                                "properties": {
+                                    "findingType": "dependency",
+                                    "vulnerabilityAliases": list(finding.aliases),
+                                    "packageName": finding.package_name,
+                                    "ecosystem": finding.ecosystem,
+                                    "installedVersion": finding.installed_version,
+                                    "affectedVersions": list(finding.affected_versions),
+                                    "fixedVersions": list(finding.fixed_versions),
+                                    "references": list(finding.references),
+                                    "resolved": finding.resolved,
+                                    "severityScores": list(finding.severity_scores),
+                                    "marker": finding.marker,
+                                }
+                            }
+                            if isinstance(finding, DependencyFinding)
+                            else {}
+                        ),
                         "locations": [
                             {
                                 "physicalLocation": {
@@ -152,9 +248,40 @@ def main(argv: list[str] | None = None) -> int:
         if not project_path.is_dir():
             parser.error(f"Project directory does not exist: {project_path}")
 
+        if args.baseline and args.generate_baseline:
+            parser.error("--baseline and --generate-baseline cannot be combined")
+        if args.force_baseline and not args.generate_baseline:
+            parser.error("--force-baseline requires --generate-baseline")
+
         try:
-            findings = scan_project(project_path, excluded_directories=set(args.exclude_dir))
-        except (OSError, ValueError) as error:
+            secret_findings = scan_project(
+                project_path,
+                excluded_directories=set(args.exclude_dir),
+            )
+            dependency_findings: list[DependencyFinding] = []
+            if args.dependency_scan or args.baseline or args.generate_baseline:
+                dependency_findings = scan_dependencies(
+                    project_path,
+                    excluded_directories=set(args.exclude_dir),
+                )
+
+                if args.generate_baseline:
+                    if args.output and args.output.resolve() == args.generate_baseline.resolve():
+                        raise BaselineError("Report output and baseline path must differ")
+                    write_baseline(
+                        args.generate_baseline,
+                        dependency_findings,
+                        force=args.force_baseline,
+                    )
+
+                if args.baseline:
+                    dependency_findings = apply_baseline(
+                        dependency_findings,
+                        load_baseline(args.baseline),
+                    )
+
+            findings = [*secret_findings, *dependency_findings]
+        except (BaselineError, OsvError, OSError, ValueError) as error:
             print(f"Scan failed: {error}", file=sys.stderr)
             return 2
 

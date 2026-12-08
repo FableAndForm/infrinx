@@ -1,63 +1,165 @@
-﻿# Infrinx
+# Infrinx
 
-Infrinx is a cybersecurity platform in development by Fable & Form.
+Infrinx is an open-source, CLI-first cybersecurity tool developed by Fable & Form.
+It helps developers inspect projects for exposed secret patterns and known
+dependency vulnerabilities from their local environment.
 
-The goal is to bring practical security analysis into one platform for
-individual developers, teams, agencies, and businesses.
+GitHub: https://github.com/FableAndForm/infrinx
 
-## Planned Capabilities
+## Current capabilities
 
-- Source code security analysis
-- Dependency vulnerability detection
-- Exposed secret detection
-- Website and API security assessment
-- Security findings and remediation guidance
-- Local CLI and developer workflow integration
-- Centralised project and scan management
-- GitHub and CI/CD integration
+- Local secret scanning of text and supported configuration files.
+- Generic and provider-specific secret pattern detection.
+- Dependency vulnerability matching using OSV for Python, JavaScript, Rust and Go.
+- JSON and SARIF 2.1.0 reports.
+- Versioned dependency finding baselines.
+- Recursive project scanning with configurable directory exclusions.
+- CLI exit codes suitable for scripts and CI systems.
 
-Additional capabilities, including executable analysis and continuous
-monitoring, will be explored as the platform develops.
+## Important interpretation of findings
 
-## Development Status
+Secret scanning is heuristic. Rules can miss secrets and can produce false
+positives. A finding identifies evidence worth reviewing, not verified credential
+validity or provider-side revocation.
 
-Early development. Milestone 1 currently provides a local secret scanner; the
-other capabilities listed above remain planned.
+A dependency finding means that OSV reports known advisory evidence for a
+resolved package and matching package range or explicit version. It does not
+prove reachability or exploitability in the scanned application.
 
-## Local scanning
+Go `go.sum` entries are unresolved module references because Infrinx does not
+currently invoke Go tooling or infer the selected module version. Go matches are
+candidate advisories, not confirmed installed vulnerabilities.
 
-Run the CLI from the repository root (or after installing the package in an
-editable environment):
+## Installation from source
+
+Prerequisites:
+
+- Git
+- Python 3.12 or newer
+- Internet access for OSV dependency advisory retrieval
+
+Windows PowerShell:
 
 ```powershell
-python -m infrinx_cli.main scan .
-python -m infrinx_cli.main scan . --format json --output report.json
-python -m infrinx_cli.main scan . --format sarif --fail-on-findings
+git clone https://github.com/FableAndForm/infrinx.git
+cd infrinx
+py -3.12 -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -e .
+infrinx --help
 ```
 
-The scanner recursively checks common source and configuration files, rejects
-a symlink or junction used as the project root, skips nested symlinks, ignores
-files over 1 MiB by default, and never places complete credential values in
-reports. Individual inaccessible, invalid UTF-8, or NUL-containing binary-like
-files may be skipped. Use `--exclude-dir NAME` for project-specific generated
-or vendored directories; directory-name exclusions are case-insensitive.
+Linux and macOS:
 
-Implemented detection currently covers generic quoted secret assignments,
-AWS access-key IDs, GitHub tokens, Slack tokens, Stripe keys, Google API keys,
-and private-key PEM markers. These are heuristic detections and should be
-reviewed by a developer; they are not a replacement for provider-side secret
-revocation or a complete SAST/dependency scanner.
+```sh
+git clone https://github.com/FableAndForm/infrinx.git
+cd infrinx
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e .
+infrinx --help
+```
 
-For CI, `--fail-on-findings` returns exit code 1 when findings are present and
-`--format sarif` emits SARIF 2.1.0. Exit code 2 applies to project-level scan
-failures and report-writing failures; individual file read failures may be
-skipped.
+See [Installation](docs/installation.md) for prerequisites, platform notes,
+troubleshooting and uninstallation.
 
-## Repository
+## Quick start
 
-This repository contains the Infrinx platform source code.
+Scan secret patterns in the current project:
 
-## Maintained By
+```text
+infrinx scan .
+```
 
-Fable & Form
-https://fableandform.xyz
+Opt into dependency vulnerability matching:
+
+```text
+infrinx scan . --dependency-scan
+```
+
+Fail with exit code 1 when findings exist:
+
+```text
+infrinx scan . --dependency-scan --fail-on-findings
+```
+
+Exclude directory names recursively:
+
+```text
+infrinx scan . --exclude-dir vendor --exclude-dir generated
+```
+
+## Supported dependency formats
+
+- Python: exact-pinned `requirements.txt` and `requirements-*.txt`, `poetry.lock`,
+  and `uv.lock`
+- JavaScript: `package-lock.json`, pnpm lockfiles, and supported Yarn lock records
+- Rust: `Cargo.lock`
+- Go: `go.sum` module references
+
+Requirements and lockfile parsing are intentionally fail-closed. Unsupported,
+unpinned or malformed dependency evidence is rejected rather than silently
+presented as a clean package match.
+
+## Reporting
+
+Text is the default format. Structured reports are available in JSON and SARIF
+2.1.0:
+
+```text
+infrinx scan . --format json --output report.json
+infrinx scan . --dependency-scan --format json --output report.json
+infrinx scan . --dependency-scan --format sarif --output report.sarif
+```
+
+Complete secret values are not written to reports. Severity is reported only
+when OSV provides a recognized severity or database-specific level.
+
+## Baselines
+
+Generate an exact dependency finding baseline:
+
+```text
+infrinx scan . --dependency-scan --generate-baseline .infrinx-baseline.json
+```
+
+Apply it to suppress exact dependency matches:
+
+```text
+infrinx scan . --dependency-scan --baseline .infrinx-baseline.json
+```
+
+Use `--force-baseline` only when intentionally replacing an existing baseline.
+Baselines suppress exact dependency fingerprints only; package, version and
+vulnerability identity changes remain visible.
+
+## Known limitations
+
+- Secret detection is heuristic and may miss or misidentify credentials.
+- Dependency matching requires network access to OSV.
+- Reachability and exploitability are not established.
+- Go `go.sum` findings remain unresolved candidates.
+- Git ranges are not evaluated as package-version ranges.
+- Standalone executables, hosted dashboards, broad source analysis and web/API
+  testing are not implemented.
+- Operating-system support is initially based on source installation and does
+  not imply every platform has been independently tested.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Development, test, lint and pull request
+expectations are documented there.
+
+## License
+
+Infrinx is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE)
+and [NOTICE](NOTICE).
+
+## Roadmap
+
+Planned future work includes broader source-code analysis, web and API testing,
+GitHub integrations, standalone Windows/Linux/macOS executables, CI/CD
+integrations, and a hosted platform. These items are not current functionality
+unless explicitly documented in this repository.

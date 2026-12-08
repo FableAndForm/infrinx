@@ -2,6 +2,7 @@
 
 import os
 import stat
+from collections.abc import Iterator
 from pathlib import Path
 
 from infrinx_scanner.secrets import Finding, scan_file
@@ -33,11 +34,18 @@ SUPPORTED_EXTENSIONS = {
 }
 
 SPECIAL_FILENAMES = {
+    "cargo.lock",
     "dockerfile",
+    "go.sum",
     ".npmrc",
     ".pypirc",
     ".netrc",
     ".gitconfig",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "poetry.lock",
+    "uv.lock",
+    "yarn.lock",
 }
 
 IGNORED_DIRECTORIES = {
@@ -92,16 +100,14 @@ def is_supported_file(file_path: Path) -> bool:
 
     if name == ".env" or name.startswith(".env."):
         return True
+    if name == "requirements.txt" or (name.startswith("requirements-") and name.endswith(".txt")):
+        return True
 
     return file_path.suffix.lower() in SUPPORTED_EXTENSIONS
 
 
-def scan_project(
-    project_path: Path,
-    max_file_size: int = MAX_FILE_SIZE,
-    excluded_directories: set[str] | None = None,
-) -> list[Finding]:
-    """Recursively scan supported files inside a project directory."""
+def resolve_project_root(project_path: Path) -> Path:
+    """Validate and resolve a project root without following a root link."""
 
     supplied_root = Path(project_path)
 
@@ -112,10 +118,22 @@ def scan_project(
 
     if not root.is_dir():
         raise NotADirectoryError(f"Project directory does not exist: {project_path}")
+
+    return root
+
+
+def iter_project_files(
+    project_path: Path,
+    max_file_size: int = MAX_FILE_SIZE,
+    excluded_directories: set[str] | None = None,
+) -> Iterator[tuple[Path, str]]:
+    """Yield safe, supported project files and their root-relative paths."""
+
+    root = resolve_project_root(project_path)
+
     if max_file_size < 0:
         raise ValueError("max_file_size must be non-negative")
 
-    findings: list[Finding] = []
     ignored_directories = {directory.casefold() for directory in IGNORED_DIRECTORIES} | {
         directory.casefold() for directory in (excluded_directories or set())
     }
@@ -144,7 +162,23 @@ def scan_project(
             except OSError:
                 continue
 
-            relative_path = file_path.relative_to(root).as_posix()
-            findings.extend(scan_file(file_path, reported_path=relative_path))
+            yield file_path, file_path.relative_to(root).as_posix()
+
+
+def scan_project(
+    project_path: Path,
+    max_file_size: int = MAX_FILE_SIZE,
+    excluded_directories: set[str] | None = None,
+) -> list[Finding]:
+    """Recursively scan supported files inside a project directory."""
+
+    findings: list[Finding] = []
+
+    for file_path, relative_path in iter_project_files(
+        project_path,
+        max_file_size=max_file_size,
+        excluded_directories=excluded_directories,
+    ):
+        findings.extend(scan_file(file_path, reported_path=relative_path))
 
     return findings

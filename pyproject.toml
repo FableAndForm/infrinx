@@ -1,13 +1,31 @@
 [build-system]
-requires = ["setuptools>=75"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "infrinx"
 version = "0.1.0"
 description = "Cybersecurity scanning platform by Fable & Form"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "packaging>=24",
+    "semver>=3.0.4",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Security",
+]
+
+[project.urls]
+Homepage = "https://fableandform.xyz"
+Repository = "https://github.com/FableAndForm/infrinx"
+Issues = "https://github.com/FableAndForm/infrinx/issues"
 
 [project.scripts]
 infrinx = "infrinx_cli.main:main"
