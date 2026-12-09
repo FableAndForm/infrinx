@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "infrinx"
 version = "0.1.0"
-description = "Cybersecurity scanning platform by Fable & Form"
+description = "CLI-first scanner for exposed secrets and dependency vulnerabilities"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
